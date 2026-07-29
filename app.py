@@ -92,24 +92,35 @@ def _render_score(m: dict) -> None:
         with date_col:
             st.caption(f"{m['date']}  {m['time']} UTC" if m["time"] else m["date"])
 
-        t1_col, mid_col, t2_col = st.columns([3, 1, 3])
-        with t1_col:
-            st.markdown(f"### {m['team1']}")
-        with mid_col:
-            if m["score1"] is not None:
-                penalty_note = ""
-                if m.get("pen1") is not None:
-                    penalty_note = (
-                        f"<div style='text-align:center;font-size:11px;"
-                        f"color:var(--text-muted)'>({m['pen1']}–{m['pen2']} pens)</div>"
-                    )
-                st.markdown(
-                    f"<div style='text-align:center;font-size:22px;font-weight:500'>"
-                    f"{m['score1']} – {m['score2']}</div>{penalty_note}",
-                    unsafe_allow_html=True,
+        score_html = ""
+        if m["score1"] is not None:
+            penalty_note = ""
+            if m.get("pen1") is not None:
+                penalty_note = (
+                    f"<div style='font-size:12px;color:var(--text-muted);margin-top:-4px'>"
+                    f"({m['pen1']}–{m['pen2']} pens)</div>"
                 )
-        with t2_col:
-            st.markdown(f"<div style='text-align:right'><h3>{m['team2']}</h3></div>", unsafe_allow_html=True)
+            score_html = (
+                f"<div style='font-size:24px;font-weight:600;padding:0 16px'>"
+                f"{m['score1']} – {m['score2']}</div>{penalty_note}"
+            )
+            
+        st.markdown(
+            f"""
+            <div style='display:flex; justify-content:space-between; align-items:center; width:100%; margin:8px 0'>
+                <div style='flex:1; text-align:right; font-size:1.3rem; font-weight:600; word-break:break-word'>
+                    {m['team1']}
+                </div>
+                <div style='text-align:center; display:flex; flex-direction:column; align-items:center'>
+                    {score_html}
+                </div>
+                <div style='flex:1; text-align:left; font-size:1.3rem; font-weight:600; word-break:break-word'>
+                    {m['team2']}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
 
 # Confidence label → color and threshold shown to user
