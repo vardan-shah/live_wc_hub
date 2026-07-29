@@ -52,7 +52,17 @@ st.title("⚽ 2026 World Cup — Live Prediction Hub")
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Tournament", "FIFA World Cup 2026")
 c2.metric("Champion", "🏆 Spain")
-c3.metric("ML model AUC", f"{auc:.3f}")
+c3.metric(
+    "ML model AUC",
+    f"{auc:.3f}",
+    help=(
+        "Area under the ROC curve on a **temporal holdout** (post-2022 matches). "
+        "0.5 = coin flip · 1.0 = perfect. "
+        "Evaluated on matches the model had never seen, using only pre-2022 data for "
+        "team strength ratings. A random split would give ~0.78; the lower temporal "
+        "figure is the honest one."
+    ),
+)
 c4.metric("Data source", "football-data.org" if has_api_key() else "openfootball ↗")
 st.divider()
 
@@ -102,6 +112,11 @@ def _render_score(m: dict) -> None:
             st.markdown(f"<div style='text-align:right'><h3>{m['team2']}</h3></div>", unsafe_allow_html=True)
 
 
+# Confidence label → color and threshold shown to user
+_CONF_COLOR  = {"High": "green", "Moderate": "orange", "Closely contested": "gray"}
+_CONF_THRESH = {"High": ">55%",  "Moderate": "44–55%", "Closely contested": "<44%"}
+
+
 def _render_prediction(m: dict) -> None:
     """Render a prediction card. If a ledger entry already exists, display
     the originally logged probabilities rather than recomputing — this
@@ -135,23 +150,59 @@ def _render_prediction(m: dict) -> None:
             # away instead of leaving it null until the next rerun.
             update_results(all_matches)
 
+    p1, p2 = pred["team1_win"], pred["team2_win"]
+    conf  = pred["confidence"]
+    fav   = pred["favourite"]
+
     with st.container(border=True):
         head_left, head_right = st.columns([3, 1])
         with head_left:
             st.markdown(f"**{t1}** vs **{t2}** · *{_stage_label(m['stage'])} · {m['date']}*")
         with head_right:
-            conf_color = {"High": "🟢", "Moderate": "🟡", "Closely contested": "🟠"}.get(pred["confidence"], "⚪")
-            st.caption(f"{conf_color} {pred['confidence']}")
+            st.badge(
+                f"{conf} ({_CONF_THRESH[conf]})",
+                color=_CONF_COLOR[conf],
+                icon=":material/analytics:",
+            )
 
-        st.markdown(f"**Model favoured:** {pred['favourite']} — *historical win rates since 2006*")
-        p1, pd_, p2 = pred["team1_win"], pred["draw"], pred["team2_win"]
-        bar1, bar2, bar3 = st.columns([3, 2, 3])
-        with bar1:
-            st.caption(t1); st.progress(p1, text=f"{p1*100:.0f}%")
-        with bar2:
-            st.caption("Draw"); st.progress(pd_, text=f"{pd_*100:.0f}%")
-        with bar3:
-            st.caption(t2); st.progress(p2, text=f"{p2*100:.0f}%")
+        st.caption(f"Model favoured: **{fav}** — historical win rates since 2006")
+
+        # ── Win-probability split bar (draw is a fixed 25% prior, not shown as
+        #    a separate bar — it would always read 25% for every match)
+        t1_pct = p1 / (p1 + p2) * 100
+        t2_pct = p2 / (p1 + p2) * 100
+        st.markdown(
+            f"""
+            <div style="display:flex;border-radius:6px;overflow:hidden;
+                        height:28px;font-size:13px;font-weight:500;margin:4px 0">
+              <div style="width:{t1_pct:.0f}%;background:#1d6fa8;display:flex;
+                          align-items:center;justify-content:center;color:white;
+                          padding:0 8px;min-width:0;overflow:hidden">
+                {t1} {p1*100:.0f}%
+              </div>
+              <div style="width:{t2_pct:.0f}%;background:#b23a48;display:flex;
+                          align-items:center;justify-content:center;color:white;
+                          padding:0 8px;min-width:0;overflow:hidden">
+                {p2*100:.0f}% {t2}
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # ── Outcome — shown for completed matches ──────────────────────────
+        if existing and existing.get("actual_result"):
+            res_col, verdict_col = st.columns([4, 1])
+            with res_col:
+                st.caption(
+                    f"Result: **{existing['actual_result']}** — "
+                    f"{existing['actual_winner']} won"
+                )
+            with verdict_col:
+                if existing["correct"]:
+                    st.badge("Correct", color="green", icon=":material/check_circle:")
+                else:
+                    st.badge("Missed", color="red", icon=":material/cancel:")
 
 
 def _render_ledger_entry(e: dict) -> None:
@@ -165,33 +216,39 @@ def _render_ledger_entry(e: dict) -> None:
             )
         with head_r:
             if e["actual_result"] is None:
-                st.caption("🔒 Pending")
+                st.badge("Pending", color="gray", icon=":material/schedule:")
             elif e["correct"]:
-                st.caption("✅ Correct")
+                st.badge("Correct", color="green", icon=":material/check_circle:")
             else:
-                st.caption("❌ Missed")
+                st.badge("Missed", color="red", icon=":material/cancel:")
 
         logged_time = e["predicted_at"][:16].replace("T", " ")
         confidence_pct = max(e["team1_win_prob"], e["team2_win_prob"]) * 100
-        advance_tag = "🔒 real-time" if e.get("logged_in_advance") else "🔄 backtest"
-        st.caption(
+        advance_tag = ":blue-badge[🔒 real-time]" if e.get("logged_in_advance") else ":gray-badge[🔄 backtest]"
+        st.markdown(
             f"Predicted: **{e['favourite']}** to win ({confidence_pct:.0f}%) · "
             f"logged {logged_time} UTC · {advance_tag}"
         )
         if e["actual_result"] is not None:
-            st.markdown(f"**Result:** {e['team1']} {e['actual_result']} {e['team2']} — winner: **{e['actual_winner']}**")
+            st.caption(f"Result: **{e['actual_result']}** — {e['actual_winner']} won")
 
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
 tab1, tab2, tab3, tab4 = st.tabs(
-    ["🔴 Final Results", "🎯 Predictions", "🏆 Path to Final", "📊 Track Record"]
+    ["🔴 Final Results", "🎯 Predictions", "⚙️ Model", "📊 Track Record"]
 )
 
 with tab1:
     now_utc = datetime.now(timezone.utc).strftime("%H:%M UTC — %d %b %Y")
     st.caption(f"Last updated: {now_utc}")
     st.success("Tournament complete — Spain are 2026 World Cup champions.", icon="🏆")
+    prev_stage = None
     for m in sorted(completed, key=lambda x: STAGE_ORDER.get(x["stage"], 9)):
+        if m["stage"] != prev_stage:
+            if prev_stage is not None:
+                st.space("medium")
+            st.subheader(_stage_label(m["stage"]))
+            prev_stage = m["stage"]
         _render_score(m)
 
 with tab2:
@@ -214,23 +271,55 @@ with tab2:
         st.subheader(_stage_label(stage))
         for m in stages_seen[stage]:
             _render_prediction(m)
-        st.divider()
+        st.space("medium")
 
 with tab3:
-    st.markdown("The full bracket as it actually resolved.")
-    for stage in sorted(set(m["stage"] for m in all_matches), key=lambda s: STAGE_ORDER.get(s, 9)):
-        st.subheader(_stage_label(stage))
-        for m in [x for x in all_matches if x["stage"] == stage]:
-            _render_score(m)
-        st.divider()
+    st.markdown("### How the Model Works")
+    st.markdown(
+        "This project uses a Logistic Regression model trained on historical "
+        "international football matches since 2006. It predicts the probability of a "
+        "team winning based on team strength and home advantage."
+    )
+    
+    st.space("small")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("#### The Features")
+        st.markdown(
+            "- **Team Strength:** Computed as the historical win rate for each team. "
+            "A global mean is used as a fallback for teams with little to no data.\n"
+            "- **Home Advantage:** A binary flag (1 if playing at home, 0 if neutral or away). "
+            "For the World Cup, all matches are treated as neutral venues (0)."
+        )
+    with c2:
+        st.markdown("#### The Evaluation (AUC 0.717)")
+        st.markdown(
+            "To get an **honest** evaluation, the model was tested using a strict **temporal split**:\n"
+            "- Trained on matches **before 2022**.\n"
+            "- Evaluated on matches **2022 and later**.\n\n"
+            "This ensures no future data leaks into the training set, mimicking a real-world scenario. "
+            "A random split would improperly inflate the AUC to ~0.78."
+        )
+
+    st.space("small")
+    st.markdown("#### The 25% Draw Prior")
+    st.markdown(
+        "The underlying classifier is **binary** (Team 1 wins vs. Team 1 doesn't win). "
+        "To present a three-way probability (Win/Draw/Loss), a flat **25% draw probability** "
+        "is manually carved out. This reflects typical elite football draw rates, but it is a "
+        "fixed assumption, not something the model actively learns per matchup."
+    )
+    
+    st.space("small")
+    st.markdown("#### Known Limitations")
+    st.markdown(
+        "- The 25% draw rate is fixed, making the three-way probabilities an approximation rather than a true multi-class output.\n"
+        "- The 'Closely contested' / 'Moderate' / 'High' confidence buckets have very small sample sizes (n=1 to 4) in the backtest, meaning they are observational, not statistically significant.\n"
+        "- The backtest specifically evaluates the Quarter-finals onward (8 matches), not the entire 32-match knockout bracket."
+    )
+    st.space("medium")
 
 with tab4:
-    st.markdown(
-        "Two categories live here: predictions **genuinely logged before** their match "
-        "was played, and predictions **computed afterward** using the same frozen model, "
-        "for additional backtesting. Only the first is real proof of foresight."
-    )
-
     # ── Verified in real time — the gold standard, however small ──────────
     st.subheader("🔒 Verified in real time")
     st.caption("Timestamped before kickoff. This is the evidence that can't be faked after the fact.")
@@ -250,7 +339,7 @@ with tab4:
     for e in reversed(advance["entries"]):
         _render_ledger_entry(e)
 
-    st.divider()
+    st.space("medium")
 
     # ── Full backtest — larger sample, still honest, not real-time proof ──
     full = get_track_record(advance_only=False)
@@ -282,7 +371,7 @@ with tab4:
             bc1.metric("Brier score", f"{calib['brier_score']:.3f}")
             bc2.caption("0.00 = perfect calibration · 0.25 = coin-flip guessing · 1.00 = worst. Lower is better.")
 
-    st.divider()
+    st.space("small")
     for e in reversed(backtest_entries):
         _render_ledger_entry(e)
 
@@ -292,34 +381,14 @@ with tab4:
     )
 
 
-# ── Sidebar ────────────────────────────────────────────────────────────────────
-with st.sidebar:
-    st.header("⚽ 2026 World Cup Hub")
-    st.caption("football-data.org + openfootball + scikit-learn")
-    st.divider()
-
-    if st.button("🔄 Refresh now", use_container_width=True):
-        st.cache_data.clear()
-        st.rerun()
-
-    st.divider()
-    st.subheader("📊 Final snapshot")
-    st.metric("Knockout matches", len(all_matches))
-    st.metric("Champion", "🇪🇸 Spain")
-
-    adv = get_track_record(advance_only=True)
-    if adv["total_logged"]:
-        st.divider()
-        st.subheader("🔒 Real-time record")
-        st.metric("Verified predictions", adv["total_logged"])
-        if adv["accuracy"] is not None:
-            st.metric("Accuracy", f"{adv['accuracy']*100:.0f}%")
-
-    st.divider()
-    st.subheader("🗂️ Portfolio series")
-    st.markdown(
-        "- Project 1 — Match Outcome Predictor\n"
-        "- Project 2 — xG Engine & AI Scout\n"
-        "- Project 4 — World Cup RAG Chatbot\n"
-        "- **Project 5 — Live 2026 Hub** ← you are here"
-    )
+# ── Footer ────────────────────────────────────────────────────────────────────
+st.divider()
+st.markdown(
+    "<div style='text-align: center; color: var(--text-muted); font-size: 14px;'>"
+    "🗂️ <b>Portfolio series:</b> Project 1 (Match Outcome Predictor) · "
+    "Project 2 (xG Engine & AI Scout) · "
+    "Project 4 (World Cup RAG Chatbot) · "
+    "<b>Project 5 (Live 2026 Hub)</b>"
+    "</div>",
+    unsafe_allow_html=True
+)
