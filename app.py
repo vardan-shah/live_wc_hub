@@ -30,6 +30,8 @@ from prediction_log import (
     update_results,
     get_track_record,
     get_calibration_summary,
+    _load_log,
+    _match_key,
 )
 
 
@@ -101,20 +103,37 @@ def _render_score(m: dict) -> None:
 
 
 def _render_prediction(m: dict) -> None:
-    """Render a prediction card and log it — resolving immediately if the
-    match is already finished (handles first-time logging of past matches
-    within the same run, rather than waiting for a second page load)."""
+    """Render a prediction card. If a ledger entry already exists, display
+    the originally logged probabilities rather than recomputing — this
+    ensures the card always matches what the Track Record evaluates."""
     t1, t2 = m["team1"], m["team2"]
     if "TBD" in (t1, t2) or not t1 or not t2:
         return
 
-    pred = predict_match(t1, t2, neutral=True)
-    was_new = log_prediction_if_new(m, pred)
-    if was_new:
-        # FIX: if this match already finished (e.g. logging a Quarter-final
-        # for the first time weeks after it was played), resolve it right
-        # away instead of leaving it null until the next rerun.
-        update_results(all_matches)
+    # Check if this match already has a ledger entry
+    log = _load_log()
+    key = _match_key(m)
+    existing = log.get(key)
+
+    if existing:
+        # Use the originally logged values
+        pred = {
+            "team1": t1, "team2": t2,
+            "team1_win": existing["team1_win_prob"],
+            "draw": existing["draw_prob"],
+            "team2_win": existing["team2_win_prob"],
+            "favourite": existing["favourite"],
+            "confidence": existing["confidence"],
+        }
+    else:
+        # First time seeing this match — compute and log
+        pred = predict_match(t1, t2, neutral=True)
+        was_new = log_prediction_if_new(m, pred)
+        if was_new:
+            # If this match already finished (e.g. logging a Quarter-final
+            # for the first time weeks after it was played), resolve it right
+            # away instead of leaving it null until the next rerun.
+            update_results(all_matches)
 
     with st.container(border=True):
         head_left, head_right = st.columns([3, 1])
@@ -177,10 +196,15 @@ with tab1:
 
 with tab2:
     st.markdown(
-        "Win probabilities from a **logistic regression model**, evaluated on a held-out "
-        f"split before being refit on all available data. Honest test-set AUC: **{auc:.3f}**."
+        "Win probabilities from a **logistic regression model**, evaluated on a temporal "
+        f"held-out split (post-2022 matches) before being refit on all pre-tournament data. "
+        f"Honest test-set AUC: **{auc:.3f}**."
     )
-    st.caption("📌 Predictions logged with today's date on first render were computed after their match already happened — see Track Record for which is which.")
+    st.caption(
+        "📌 The draw probability is a fixed 25% prior, not learned from data. "
+        "Predictions logged with today's date on first render were computed after their match "
+        "already happened — see Track Record for which is which."
+    )
 
     stages_seen: dict[str, list] = {}
     for m in all_matches:
@@ -232,7 +256,7 @@ with tab4:
     full = get_track_record(advance_only=False)
     backtest_entries = [e for e in full["entries"] if not e.get("logged_in_advance")]
 
-    st.subheader("🔄 Full-tournament backtest")
+    st.subheader("🔄 Late-stage backtest (QF onwards)")
     st.caption(
         "Same frozen model — trained only on pre-2026 historical data — applied to "
         "matches that had already been played by the time this ran. Supplementary "

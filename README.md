@@ -20,7 +20,7 @@ Two categories of evidence live in this project, and they are not the same thing
 
 **2 for 2.** Both logged a full day or more before kickoff, both correct. The sample is small — too small to claim statistical confidence — but every entry here is independently verifiable: the prediction existed before the outcome did.
 
-**🔄 Full-tournament backtest** — same frozen model (trained only on pre-2026 historical data), applied to matches that had already been played by the time it ran:
+**🔄 Late-stage backtest (QF onwards)** — same frozen model (trained only on pre-2026 historical data), applied to matches that had already been played by the time it ran:
 
 | Match | Model favoured | Result | Call |
 |---|---|---|---|
@@ -31,7 +31,7 @@ Two categories of evidence live in this project, and they are not the same thing
 | France vs England (3rd place) | England, 56.8% | England won 6–4 | ✅ Correct |
 | Spain vs Argentina (Final) | Spain, 43.2% | Spain won 1–0 | ✅ Correct |
 
-**5 of 6 correct.** Combined with the two real-time calls: **7 of 8 knockout-stage favourites correctly identified**, with one honest miss.
+**5 of 6 correct.** Combined with the two real-time calls: **7 of 8 late-stage knockout favourites correctly identified**, with one honest miss. Note: this covers Quarter-finals onward (8 of 32 knockout matches), not the full tournament bracket.
 
 **Calibration (all 8, Brier score):** 0.242 — close to the 0.25 coin-flip baseline, which is the honest nuance here: directional accuracy (87.5%) was strong, but many of the model's own stated probabilities sat close to 50/50 even when it ended up correct. High-confidence calls (>55%) went 3-for-3; the "closely contested" bucket (<44%) went 3-for-4. The pattern suggests the model was, if anything, slightly *underconfident* rather than overconfident — though every one of these bucket sizes is far too small (n = 1 to 4) to treat as a real statistical finding.
 
@@ -138,22 +138,24 @@ streamlit run app.py
 
 ## Design Decisions
 
-**Why an honest eval split *and* a production refit?**
-Evaluating and deploying the same fitted model creates a subtle temptation to let the "best" split flatter the reported metric. Splitting raw records first, computing strength features only from the training partition, and reporting AUC from an untouched test set gives an honest number. Refitting on all data afterward for actual predictions is standard practice — production inference should use every match available; the reported AUC already told you how much to trust it.
+**Why a temporal eval split *and* a production refit?**
+Evaluating and deploying the same fitted model creates a subtle temptation to let the "best" split flatter the reported metric. Using a temporal split (pre-2022 for training, 2022 onward for testing), computing strength features only from the training partition, and reporting AUC from the untouched post-2022 test set gives an honest number that reflects genuine forward-looking performance. Refitting on all pre-tournament data afterward for actual 2026 predictions is standard practice — production inference should use every match available; the reported AUC already told you how much to trust it.
 
 **Why distinguish real-time from backtested predictions at all?**
 Because the difference is the entire point of timestamped logging. A model backtested against known outcomes will always look better than it should if presented without that context — not through malice, just through the ordinary human tendency to notice the flattering framing first. Building the distinction into the data structure itself, rather than trusting a write-up to mention it, is what makes the claim auditable by someone who has never met you.
 
 **Why commit `predictions_log.json` to git?**
-The internal timestamp is only as trustworthy as the machine that generated it. A git commit adds an independent, third-party-verifiable record that this data existed in this form at this point in time.
+The internal timestamp is only as trustworthy as the machine that generated it. A git commit adds supporting evidence that this data existed in this form at this point in time. Note that unsigned git commits are not fully tamper-proof — author/committer dates can be backdated and branches rewritten — but they are a meaningful step above unversioned local files. Signed commits, tags, or external timestamping services would provide stronger guarantees.
 
 ---
 
 ## Known Limitations
 
 - Streamlit Community Cloud's free tier uses ephemeral storage — `predictions_log.json` may reset on app restart if deployed there. The ledger in this repo is the authoritative one.
-- Draw probability is a football-calibrated prior (~25%), not learned from data — the underlying classifier is binary (favourite win / not).
+- Draw probability is a football-calibrated prior (~25%), not learned from data — the underlying classifier is binary (home win / not), with the draw carved out as a fixed assumption.
+- The three-way win/draw/lose probabilities are derived from a binary classifier by imposing this fixed draw prior. They are not a true three-class probability decomposition.
 - Confidence-bucket sample sizes (n = 1 to 4 per bucket) are too small to support strong calibration claims — reported as an honest observation, not a validated result.
+- The backtest covers 8 of 32 knockout matches (Quarter-finals onward). The remaining 24 (Round of 32 and Round of 16) are not included in the current ledger.
 - Team name matching relies on a manually maintained alias dictionary.
 
 ---

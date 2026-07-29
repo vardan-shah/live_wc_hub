@@ -42,10 +42,13 @@ KNOCKOUT_STAGES = {
 _ROUND_MAP: dict[str, str] = {
     "round of 32":       "ROUND_OF_32",
     "round of 16":       "ROUND_OF_16",
+    "quarter-final":     "QUARTER_FINALS",
     "quarter-finals":    "QUARTER_FINALS",
     "quarter finals":    "QUARTER_FINALS",
+    "semi-final":        "SEMI_FINALS",
     "semi-finals":       "SEMI_FINALS",
     "semi finals":       "SEMI_FINALS",
+    "match for third place": "THIRD_PLACE",
     "3rd place":         "THIRD_PLACE",
     "third place":       "THIRD_PLACE",
     "final":             "FINAL",
@@ -175,40 +178,39 @@ def _fetch_openfootball() -> list[dict]:
         data = resp.json()
 
         matches = []
-        for rnd in data.get("rounds", []):
-            stage = _detect_stage(rnd.get("name", ""))
+        for m in data.get("matches", []):
+            stage = _detect_stage(m.get("round", ""))
             if stage is None:
                 continue
 
-            for m in rnd.get("matches", []):
-                score = m.get("score", {})
-                ft = score.get("ft")   # [goals1, goals2] or None
-                et = score.get("et")   # extra time scores
-                pen = score.get("pen") # penalty scores
+            score = m.get("score", {})
+            ft = score.get("ft")   # [goals1, goals2] or None
+            et = score.get("et")   # extra time scores
+            pen = score.get("p")   # penalty scores
 
-                # Determine winner from actual result
-                if ft:
-                    status = "FINISHED"
-                    s1, s2 = ft[0], ft[1]
-                else:
-                    status = "SCHEDULED"
-                    s1, s2 = None, None
+            # Determine winner from actual result
+            if ft:
+                status = "FINISHED"
+                s1, s2 = ft[0], ft[1]
+            else:
+                status = "SCHEDULED"
+                s1, s2 = None, None
 
-                matches.append({
-                    "stage":  stage,
-                    "date":   m.get("date", ""),
-                    "time":   m.get("time", ""),
-                    "team1":  _safe_name(m, "team1"),
-                    "team2":  _safe_name(m, "team2"),
-                    "score1": s1,
-                    "score2": s2,
-                    "et1":    et[0] if et else None,
-                    "et2":    et[1] if et else None,
-                    "pen1":   pen[0] if pen else None,
-                    "pen2":   pen[1] if pen else None,
-                    "status": status,
-                    "source": "openfootball",
-                })
+            matches.append({
+                "stage":  stage,
+                "date":   m.get("date", ""),
+                "time":   m.get("time", ""),
+                "team1":  _safe_name(m, "team1"),
+                "team2":  _safe_name(m, "team2"),
+                "score1": s1,
+                "score2": s2,
+                "et1":    et[0] if et else None,
+                "et2":    et[1] if et else None,
+                "pen1":   pen[0] if pen else None,
+                "pen2":   pen[1] if pen else None,
+                "status": status,
+                "source": "openfootball",
+            })
 
         return matches
 
@@ -227,6 +229,8 @@ def _normalize_fdorg(m: dict) -> dict:
     """Convert football-data.org match dict to standard schema."""
     score = m.get("score", {})
     ft    = score.get("fullTime", {})
+    et    = score.get("extraTime", {})
+    pen   = score.get("penalties", {})
     utc   = m.get("utcDate", "")
 
     return {
@@ -237,10 +241,10 @@ def _normalize_fdorg(m: dict) -> dict:
         "team2":  m.get("awayTeam", {}).get("name", "TBD"),
         "score1": ft.get("home"),
         "score2": ft.get("away"),
-        "et1":    None,
-        "et2":    None,
-        "pen1":   None,
-        "pen2":   None,
+        "et1":    et.get("home"),
+        "et2":    et.get("away"),
+        "pen1":   pen.get("home"),
+        "pen2":   pen.get("away"),
         "status": m.get("status", "SCHEDULED"),
         "source": "football-data.org",
     }

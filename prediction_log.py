@@ -57,7 +57,10 @@ def _load_log() -> dict:
     try:
         with open(LOG_PATH, "r") as f:
             log = json.load(f)
-    except (json.JSONDecodeError, OSError):
+    except json.JSONDecodeError:
+        print(f"Warning: {LOG_PATH} contains invalid JSON. Aborting load to prevent data loss.")
+        raise
+    except OSError:
         return {}
 
     # Migrate any entries created before logged_in_advance existed
@@ -73,8 +76,10 @@ def _load_log() -> dict:
 
 
 def _save_log(log: dict) -> None:
-    with open(LOG_PATH, "w") as f:
+    temp_path = f"{LOG_PATH}.tmp"
+    with open(temp_path, "w") as f:
         json.dump(log, f, indent=2)
+    os.replace(temp_path, LOG_PATH)
 
 
 def log_prediction_if_new(match: dict, prediction: dict) -> bool:
@@ -140,16 +145,26 @@ def update_results(all_matches: list[dict]) -> int:
         if s1 is None or s2 is None:
             continue
 
+        et1, et2 = m.get("et1"), m.get("et2")
+        pen1, pen2 = m.get("pen1"), m.get("pen2")
+
         if s1 > s2:
             winner = m["team1"]
+            result_str = f"{s1}-{s2}"
         elif s2 > s1:
             winner = m["team2"]
-        elif m.get("pen1") is not None:
-            winner = m["team1"] if m["pen1"] > m["pen2"] else m["team2"]
+            result_str = f"{s1}-{s2}"
+        elif et1 is not None and et2 is not None and et1 != et2:
+            winner = m["team1"] if et1 > et2 else m["team2"]
+            result_str = f"{et1}-{et2} (AET)"
+        elif pen1 is not None and pen2 is not None:
+            winner = m["team1"] if pen1 > pen2 else m["team2"]
+            result_str = f"{s1}-{s2} ({pen1}-{pen2} pens)"
         else:
             winner = "Draw"
+            result_str = f"{s1}-{s2}"
 
-        entry["actual_result"] = f"{s1}-{s2}"
+        entry["actual_result"] = result_str
         entry["actual_winner"] = winner
         entry["correct"]       = (winner == entry["favourite"])
         resolved_now += 1

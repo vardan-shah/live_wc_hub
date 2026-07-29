@@ -2,34 +2,42 @@
 Match outcome predictor for the 2026 World Cup.
 
 Two-model pattern:
-  1. EVAL split   — train/test split on RAW match records FIRST, strength
-                    rates computed only from the train partition, honest
-                    AUC reported from the untouched test partition.
-  2. PRODUCTION   — refit on ALL historical data for actual 2026 predictions,
-                    since real-world inference benefits from every match we
-                    have. The AUC above is what tells you how much to trust it;
-                    this refit does not change that number.
+  1. EVAL split   — temporal train/test split on RAW match records FIRST,
+                    where matches before 2022 are training data and matches from
+                    2022 onward are the honest evaluation set. Strength rates
+                    computed only from the train partition, honest AUC reported
+                    from the untouched test partition.
+  2. PRODUCTION   — refit on ALL historical data (up to the 2026 cutoff) for actual
+                    2026 predictions, since real-world inference benefits from
+                    every match we have. The AUC above is what tells you how
+                    much to trust it; this refit does not change that number.
 
 Bug fixed from previous version: strength rates were previously computed via
 df.sample(frac=0.8) — an INDEPENDENT random sample from the train_test_split
 used for evaluation. Since the two samples didn't correspond to the same
 partition, a portion of "test" matches had their own outcome contribute to
 their own strength feature. Same class of leakage as Project 1, caught on
-review. Fixed by splitting raw records first, then deriving both the eval
+review. Fixed by splitting raw records temporally first, then deriving both the eval
 features and the eval labels from that single, consistent partition.
 """
 
 import pandas as pd
 import numpy as np
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
 from sklearn.metrics import roc_auc_score
 import streamlit as st
 
+# TODO: pin to specific commit
+# We currently use the master branch URL. To ensure no 2026 tournament
+# data leaks into training if the upstream repository is updated, we
+# filter out matches on or after the DATA_CUTOFF date below.
 DATA_URL = (
     "https://raw.githubusercontent.com/martj42/"
     "international_results/master/results.csv"
 )
+
+# Prevents 2026 World Cup matches from leaking into training
+DATA_CUTOFF = pd.Timestamp("2026-06-01")
 
 FEATURE_COLS = ["home_advantage", "home_team_strength", "away_team_strength"]
 
@@ -68,7 +76,8 @@ def _add_strength_features(frame: pd.DataFrame,
 @st.cache_resource(show_spinner=False)
 def load_model() -> tuple:
     """
-    Download historical data, evaluate honestly, then refit for production.
+    Download historical data, evaluate honestly using a temporal split,
+    filter out matches on or after the DATA_CUTOFF, then refit for production.
 
     Returns:
         prod_model        — LogisticRegression fitted on ALL historical data
@@ -83,6 +92,10 @@ def load_model() -> tuple:
     df["date"] = pd.to_datetime(df["date"])
 
     df = df[df["date"].dt.year >= 2006].copy()
+    
+    # Ensure no 2026 tournament data leaks into training
+    df = df[df["date"] < DATA_CUTOFF].copy()
+    
     df = df[df["tournament"] != "Friendly"].copy()
     df = df.dropna(subset=["home_score", "away_score"]).copy()
 
@@ -91,13 +104,15 @@ def load_model() -> tuple:
     df["home_advantage"] = (~df["neutral"]).astype(int)
 
     # ── Step 1: Honest evaluation ──────────────────────────────────────────
-    # Split RAW records FIRST. Strength rates for evaluation come ONLY from
-    # train_raw. Both X_train and X_test are derived from this single,
+    # Split RAW records FIRST using a temporal cutoff. Strength rates for evaluation
+    # come ONLY from train_raw. Both X_train and X_test are derived from this single,
     # consistent split — no match's own outcome can leak into its own
-    # feature, because train_raw and test_raw never overlap.
-    train_raw, test_raw = train_test_split(
-        df, test_size=0.2, random_state=42, stratify=df["home_team_win"]
-    )
+    # feature, because train_raw and test_raw never overlap temporally.
+    # Use a fixed temporal cutoff — all matches before this date are training,
+    # all matches from this date onward are the honest evaluation set.
+    temporal_cutoff = pd.Timestamp("2022-01-01")
+    train_raw = df[df["date"] < temporal_cutoff].copy()
+    test_raw  = df[df["date"] >= temporal_cutoff].copy()
 
     eval_home_rates  = train_raw.groupby("home_team")["home_team_win"].mean()
     eval_away_rates  = train_raw.groupby("away_team")["away_team_win"].mean()
@@ -112,7 +127,7 @@ def load_model() -> tuple:
     eval_model.fit(X_train, y_train)
 
     auc = roc_auc_score(y_test, eval_model.predict_proba(X_test)[:, 1])
-    print(f"  Predictor — honest held-out AUC: {auc:.3f} on {len(X_test)} unseen matches")
+    print(f"  Predictor — honest temporal held-out AUC (post-2022 matches): {auc:.3f} on {len(X_test)} unseen matches")
 
     # ── Step 2: Production refit ───────────────────────────────────────────
     # For actual 2026 predictions, use ALL historical data — maximizes
