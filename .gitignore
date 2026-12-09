@@ -21,3 +21,5 @@ __pycache__/
 
 # Optional logs
 *.log
+# Local agent tooling (symlinks into venv)
+.agents/

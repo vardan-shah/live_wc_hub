@@ -84,6 +84,23 @@ def _stage_label(stage: str) -> str:
     return STAGE_DISPLAY.get(stage, stage)
 
 
+def _final_score(m: dict) -> tuple:
+    """Scoreline to display, including extra time.
+
+    openfootball stores the 90-minute score in score1/score2 and the
+    cumulative 120-minute score in et1/et2, so the et pair is the real
+    result when present. football-data.org's fullTime already includes
+    extra-time goals, so score1/score2 is used as is.
+    """
+    if (
+        m.get("source") == "openfootball"
+        and m.get("et1") is not None
+        and m.get("et2") is not None
+    ):
+        return m["et1"], m["et2"]
+    return m["score1"], m["score2"]
+
+
 def _render_score(m: dict) -> None:
     with st.container(border=True):
         badge_col, _, date_col = st.columns([2, 3, 2])
@@ -94,15 +111,21 @@ def _render_score(m: dict) -> None:
 
         score_html = ""
         if m["score1"] is not None:
-            penalty_note = ""
+            s1, s2 = _final_score(m)
+            notes = []
+            if m.get("et1") is not None and m.get("et2") is not None:
+                notes.append("AET")
             if m.get("pen1") is not None:
-                penalty_note = (
+                notes.append(f"{m['pen1']}–{m['pen2']} pens")
+            note_html = ""
+            if notes:
+                note_html = (
                     f"<div style='font-size:12px;color:var(--text-muted);margin-top:-4px'>"
-                    f"({m['pen1']}–{m['pen2']} pens)</div>"
+                    f"({', '.join(notes)})</div>"
                 )
             score_html = (
                 f"<div style='font-size:24px;font-weight:600;padding:0 16px'>"
-                f"{m['score1']} – {m['score2']}</div>{penalty_note}"
+                f"{s1} – {s2}</div>{note_html}"
             )
             
         st.markdown(
